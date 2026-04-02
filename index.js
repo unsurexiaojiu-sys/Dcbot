@@ -22,11 +22,12 @@ const client = new Client({
 let messageId = null;
 let lastPlayerCount = null;
 let lastStatus = null;
+let playerDiff = 0;
 
 let playerHistory = [];
 const MAX_HISTORY = 30;
 
-// 🔍 BattleMetrics API
+// 🔍 서버 정보
 async function getServerInfo() {
   try {
     const res = await axios.get(
@@ -50,16 +51,27 @@ async function getServerInfo() {
   }
 }
 
-// 🧑 Player Status
+// 🧑 플레이어 상태
 function getPlayerStatus(current) {
   return current > 0
     ? "🟢 Player On Server"
     : "⚫ No Online Player";
 }
 
-// 📈 그래프
+// 🧠 평균
+function getAveragePlayers() {
+  if (playerHistory.length === 0) return 0;
+  const sum = playerHistory.reduce((a, b) => a + b, 0);
+  return (sum / playerHistory.length).toFixed(1);
+}
+
+// 📈 그래프 (색상 변화)
 function generateChart() {
   if (playerHistory.length === 0) playerHistory.push(0);
+
+  let color = "gray";
+  if (playerDiff > 0) color = "lime";
+  else if (playerDiff < 0) color = "red";
 
   const config = {
     type: "line",
@@ -71,6 +83,8 @@ function generateChart() {
           data: playerHistory,
           fill: true,
           tension: 0.3,
+          borderColor: color,
+          backgroundColor: color,
         },
       ],
     },
@@ -86,18 +100,29 @@ function createEmbed(data, chartUrl) {
   const [current, max] = data.players.split("/").map(Number);
   const percentage = max ? Math.round((current / max) * 100) : 0;
 
-  const bar =
-    "🟩".repeat(Math.round(percentage / 10)) +
-    "⬜".repeat(10 - Math.round(percentage / 10));
-
   const now = Math.floor(Date.now() / 1000);
+
+  let diffText = "➖ 변동 없음";
+  if (playerDiff > 0) diffText = `📈 +${playerDiff}`;
+  else if (playerDiff < 0) diffText = `📉 ${playerDiff}`;
+
+  let spikeText = "";
+  if (playerDiff >= 5) spikeText = "🟡 급증 감지!";
+  if (playerDiff <= -5) spikeText = "🔻 급감 감지!";
+
+  const avg = getAveragePlayers();
 
   return new EmbedBuilder()
     .setTitle("🦖 ARK Survival Server")
     .addFields(
       {
         name: "👥 Players",
-        value: `\`\`\`\n${current}/${max}\n${bar} ${percentage}%\n\`\`\``,
+        value: `\`\`\`\n${current}/${max} (${percentage}%)\n${diffText}\n${spikeText}\n\`\`\``,
+      },
+      {
+        name: "🧠 Avg Players",
+        value: `\`\`\`\n${avg}명\n\`\`\``,
+        inline: true,
       },
       {
         name: "🧑 Player Status",
@@ -148,31 +173,10 @@ async function updateMessage(channel) {
   playerHistory.push(current);
   if (playerHistory.length > MAX_HISTORY) playerHistory.shift();
 
-  // 🎉 첫 접속자
   if (lastPlayerCount !== null) {
-    if (lastPlayerCount === 0 && current > 0) {
-      await channel.send(`🎉 첫 플레이어 접속! (${current}명)`);
-    }
-  }
-
-  // 📈 변화
-  if (lastPlayerCount !== null && current !== lastPlayerCount) {
-    const diff = current - lastPlayerCount;
-
-    await channel.send(
-      diff > 0
-        ? `📈 플레이어 증가: +${diff} (현재 ${current}명)`
-        : `📉 플레이어 감소: ${diff} (현재 ${current}명)`
-    );
-  }
-
-  // 🚨 서버 상태 변경
-  if (lastStatus !== null && status !== lastStatus) {
-    await channel.send(
-      status === "online"
-        ? `🟢 서버 ONLINE 상태로 전환됨`
-        : `🔴 서버 OFFLINE 상태로 전환됨`
-    );
+    playerDiff = current - lastPlayerCount;
+  } else {
+    playerDiff = 0;
   }
 
   lastPlayerCount = current;
@@ -210,7 +214,7 @@ client.once("ready", async () => {
   setInterval(() => updateMessage(channel), 60000);
 });
 
-// 🔘 버튼 이벤트
+// 🔘 버튼
 client.on("interactionCreate", async (interaction) => {
   if (!interaction.isButton()) return;
 
